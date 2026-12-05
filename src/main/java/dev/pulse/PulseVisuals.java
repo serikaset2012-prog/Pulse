@@ -1,4 +1,3 @@
-
 package dev.pulse;
 
 import net.fabricmc.api.ClientModInitializer;
@@ -8,6 +7,8 @@ import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.font.TextRenderer;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.render.RenderLayer;
@@ -16,6 +17,7 @@ import net.minecraft.client.render.VertexConsumerProvider;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.particle.DustParticleEffect;
+import net.minecraft.text.Text;
 import net.minecraft.util.math.Vec3d;
 import org.lwjgl.glfw.GLFW;
 
@@ -26,7 +28,7 @@ import java.util.List;
 public class PulseVisuals implements ClientModInitializer {
     static final String[] NAMES = {"Круги прыжка", "Трейлы", "Шапка", "Частицы", "HUD"};
     static final boolean[] ON = {true, true, true, true, true};
-    static final KeyBinding[] KEYS = new KeyBinding[5];
+    static KeyBinding OPEN;
 
     record Circle(Vec3d pos, long t) {}
     record Note(String s, long t) {}
@@ -63,19 +65,82 @@ public class PulseVisuals implements ClientModInitializer {
         }
     }
 
-    @Override
-    public void onInitializeClient() {
-        for (int i = 0; i < 5; i++) {
-            KEYS[i] = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                    "key.pulse." + i, InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_KP_1 + i, "category.pulse"));
+    static void toggle(int i) {
+        ON[i] = !ON[i];
+        notes.add(new Note(NAMES[i] + (ON[i] ? " включён" : " выключен"), System.currentTimeMillis()));
+    }
+
+    /** Меню на правый Shift: клик по строке включает/выключает модуль. */
+    static class MenuScreen extends Screen {
+        static final int W = 170, ROW = 22;
+
+        MenuScreen() {
+            super(Text.literal("Pulse"));
         }
 
-        ClientTickEvents.END_CLIENT_TICK.register(mc -> {
-            for (int i = 0; i < 5; i++) {
-                while (KEYS[i].wasPressed()) {
-                    ON[i] = !ON[i];
-                    notes.add(new Note(NAMES[i] + (ON[i] ? " включён" : " выключен"), System.currentTimeMillis()));
+        int left() {
+            return (width - W) / 2;
+        }
+
+        int top() {
+            return (height - (NAMES.length * ROW + 30)) / 2;
+        }
+
+        @Override
+        public void render(DrawContext ctx, int mx, int my, float delta) {
+            super.render(ctx, mx, my, delta);
+            int l = left(), t = top(), h = NAMES.length * ROW + 30;
+            ctx.fill(l, t, l + W, t + h, 0xDD0D0B1F);
+            ctx.fill(l, t, l + W, t + 2, grad(0));
+            ctx.drawText(textRenderer, "Pulse Visuals", l + 8, t + 9, 0xFFFFFFFF, true);
+            for (int i = 0; i < NAMES.length; i++) {
+                int y = t + 26 + i * ROW;
+                boolean hover = mx >= l && mx <= l + W && my >= y && my < y + ROW - 2;
+                int bg = ON[i] ? alpha(grad(i * 200), 0.45f) : (hover ? 0x55FFFFFF : 0x33FFFFFF);
+                ctx.fill(l + 4, y, l + W - 4, y + ROW - 2, bg);
+                ctx.drawText(textRenderer, NAMES[i], l + 10, y + 7, 0xFFFFFFFF, true);
+                String s = ON[i] ? "ВКЛ" : "ВЫКЛ";
+                ctx.drawText(textRenderer, s, l + W - 10 - textRenderer.getWidth(s), y + 7,
+                        ON[i] ? 0xFFFFFFFF : 0xFF9B94C4, true);
+            }
+        }
+
+        @Override
+        public boolean mouseClicked(double mx, double my, int button) {
+            int l = left(), t = top();
+            for (int i = 0; i < NAMES.length; i++) {
+                int y = t + 26 + i * ROW;
+                if (mx >= l + 4 && mx <= l + W - 4 && my >= y && my < y + ROW - 2) {
+                    toggle(i);
+                    return true;
                 }
+            }
+            return super.mouseClicked(mx, my, button);
+        }
+
+        @Override
+        public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+            if (keyCode == GLFW.GLFW_KEY_RIGHT_SHIFT) {
+                close();
+                return true;
+            }
+            return super.keyPressed(keyCode, scanCode, modifiers);
+        }
+
+        @Override
+        public boolean shouldPause() {
+            return false;
+        }
+    }
+
+    @Override
+    public void onInitializeClient() {
+        OPEN = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.pulse.menu", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, "category.pulse"));
+
+        ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            while (OPEN.wasPressed()) {
+                if (mc.currentScreen == null) mc.setScreen(new MenuScreen());
             }
             ClientPlayerEntity p = mc.player;
             if (p == null || mc.world == null) return;
@@ -113,75 +178,4 @@ public class PulseVisuals implements ClientModInitializer {
             long now = System.currentTimeMillis();
             VertexConsumer vc = vp.getBuffer(RenderLayer.getLines());
             ms.push();
-            ms.translate(-cam.x, -cam.y, -cam.z);
-            MatrixStack.Entry e = ms.peek();
-
-            if (ON[0]) {
-                circles.removeIf(c -> now - c.t() > 900);
-                for (Circle c : circles) {
-                    float a = (now - c.t()) / 900f;
-                    ring(vc, e, c.pos().add(0, 0.03, 0), 0.3 + a * 1.8, 40, 0, alpha(grad(0), 1 - a));
-                }
-            }
-
-            if (ON[1]) {
-                for (int i = 0; i < trail.size() - 1; i++) {
-                    line(vc, e, trail.get(i), trail.get(i + 1), alpha(grad(i * 40), (float) i / trail.size()));
-                }
-            }
-
-            if (ON[2] && !mc.options.getPerspective().isFirstPerson()) {
-                float td = mc.getRenderTickCounter().getTickDelta(true);
-                Vec3d base = p.getLerpedPos(td).add(0, p.getHeight() + 0.05, 0);
-                Vec3d apex = base.add(0, 0.45, 0);
-                double rot = now / 600.0;
-                double r = 0.55;
-                ring(vc, e, base, r, 32, rot, grad(0));
-                for (int i = 0; i < 12; i++) {
-                    double a = rot + i * Math.PI * 2 / 12;
-                    line(vc, e, apex, base.add(Math.cos(a) * r, 0, Math.sin(a) * r), alpha(grad(i * 80), 0.7f));
-                }
-            }
-
-            ms.pop();
-            if (vp instanceof VertexConsumerProvider.Immediate im) im.draw(RenderLayer.getLines());
-        });
-
-        HudRenderCallback.EVENT.register((ctx, rtc) -> {
-            MinecraftClient mc = MinecraftClient.getInstance();
-            TextRenderer tr = mc.textRenderer;
-            int sw = ctx.getScaledWindowWidth(), sh = ctx.getScaledWindowHeight();
-            long now = System.currentTimeMillis();
-
-            if (ON[4]) {
-                String t = "Pulse | " + mc.getCurrentFps() + " fps";
-                int w = tr.getWidth(t) + 10;
-                ctx.fill(6, 6, 6 + w, 22, 0xAA0D0B1F);
-                ctx.fill(6, 6, 6 + w, 8, grad(0));
-                ctx.drawText(tr, t, 11, 11, 0xFFFFFFFF, true);
-
-                List<String> list = new ArrayList<>();
-                for (int i = 0; i < 4; i++) if (ON[i]) list.add(NAMES[i]);
-                list.sort(Comparator.comparingInt((String s) -> tr.getWidth(s)).reversed());
-                int y = 6;
-                for (int i = 0; i < list.size(); i++) {
-                    int tw = tr.getWidth(list.get(i)) + 8;
-                    ctx.fill(sw - tw - 6, y, sw - 3, y + 12, 0xAA0D0B1F);
-                    ctx.fill(sw - 3, y, sw - 1, y + 12, grad(i * 200));
-                    ctx.drawText(tr, list.get(i), sw - tw - 2, y + 2, grad(i * 200), true);
-                    y += 12;
-                }
-            }
-
-            notes.removeIf(n -> now - n.t() > 2500);
-            for (int i = 0; i < notes.size(); i++) {
-                Note n = notes.get(i);
-                int w = tr.getWidth(n.s()) + 14, y = sh - 50 - i * 22, x = sw - w - 8;
-                ctx.fill(x, y, x + w, y + 18, 0xCC0D0B1F);
-                ctx.fill(x, y, x + 2, y + 18, grad(0));
-                ctx.drawText(tr, n.s(), x + 8, y + 5, 0xFFFFFFFF, true);
-            }
-        });
-    }
-}
-
+            ms.tra
