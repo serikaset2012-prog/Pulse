@@ -185,4 +185,3 @@ public class PulseVisuals implements ClientModInitializer {
     }
 }
 
-Напиши «готово», и я пришлю файл 4, последний: он запускает сборку jar.
